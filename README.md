@@ -86,3 +86,7 @@ extinction and habituation workflows.
 ## Citation
 
 If you use this code, please cite this repository.
+
+## License
+
+MIT. See `LICENSE`.
