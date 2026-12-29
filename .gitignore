@@ -1,0 +1,20 @@
+# Python / virtualenv
+__pycache__/
+*.pyc
+.venv/
+.ipynb_checkpoints/
+
+# macOS
+.DS_Store
+
+# Lab data, results and figures: never published
+*.csv
+*.png
+output/
+old/
+extra notebooks/
+backups/
+
+# Lab analysis notebooks are private; only the example notebook is tracked
+*.ipynb
+!example_analysis.ipynb
