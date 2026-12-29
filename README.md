@@ -85,7 +85,21 @@ extinction and habituation workflows.
 
 ## Citation
 
-If you use this code, please cite this repository.
+If you use this code, please cite it. GitHub's "Cite this repository" button (from `CITATION.cff`)
+gives APA and BibTeX entries, or use:
+
+> Maw, S. (2026). *Trace-discrimination fiber photometry pipeline* (Version 1.0.0) [Computer software].
+> https://github.com/smaw-collab/trace-discrimination-fiber-photometry
+
+```bibtex
+@software{maw2026tracedisc,
+  author  = {Maw, Savannah},
+  title   = {Trace-discrimination fiber photometry pipeline},
+  year    = {2026},
+  version = {1.0.0},
+  url     = {https://github.com/smaw-collab/trace-discrimination-fiber-photometry}
+}
+```
 
 ## License
 
