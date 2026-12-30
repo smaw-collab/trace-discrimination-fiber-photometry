@@ -2673,3 +2673,185 @@ class HabituationStatsMixin:
                         f"CS response: {row['mean_cs_response']:.3f} ± {row['sem_cs_response']:.3f}%")
     
         return stats_df
+
+
+# ---------------------------------------------------------------------------
+# Plateau / asymptote analysis
+#
+# A repeated-measures ANOVA with a main effect of trial shows only that a
+# measure changed somewhere across the session; it stays significant on the
+# strength of the initial rise alone. Claiming a plateau means claiming that
+# nothing further changed, which needs positive evidence for a null. The
+# functions below supply that: find_plateau() locates where the rise stops,
+# test_plateau() gives equivalence and Bayes-factor evidence for stability
+# afterwards, and compare_trajectories() tests whether two measures (e.g.
+# dopamine and freezing) diverge over the same trials.
+#
+# Long-format input throughout: one row per subject per trial.
+# ---------------------------------------------------------------------------
+
+def find_plateau(df, value_col, subject_col='animal', trial_col='trial',
+                 n_boot: int = 2000, step: float = 0.5, seed: int = 0) -> Dict:
+    """Locate the trial at which a rising curve levels off.
+
+    Fits a continuous two-segment (piecewise-linear) model with subject fixed
+    effects at every candidate breakpoint and keeps the best-fitting one, then
+    bootstraps over subjects for a confidence interval.
+
+    Returns a dict with ``breakpoint``, ``ci`` (2.5th/97.5th bootstrap
+    percentiles), ``slope_before`` and ``slope_after`` (units per trial).
+    """
+    import statsmodels.formula.api as smf
+
+    d = df[[subject_col, trial_col, value_col]].dropna().copy()
+    d.columns = ['subj', 'trial', 'y']
+    lo, hi = d.trial.min() + step, d.trial.max() - step
+
+    def _fit(data):
+        best = None
+        for k in np.arange(lo, hi + 1e-9, step):
+            data = data.assign(seg=np.maximum(data.trial - k, 0))
+            try:
+                m = smf.ols('y ~ trial + seg + C(subj)', data).fit()
+            except Exception:
+                continue
+            if best is None or m.ssr < best[1]:
+                best = (k, m.ssr, m)
+        return best
+
+    k, _, m = _fit(d)
+    rng = np.random.default_rng(seed)
+    subjects = d.subj.unique()
+    boots = []
+    for _ in range(n_boot):
+        pick = rng.choice(subjects, len(subjects), replace=True)
+        bs = pd.concat([d[d.subj == s].assign(subj=f'{s}_{i}')
+                        for i, s in enumerate(pick)])
+        b = _fit(bs)
+        if b:
+            boots.append(b[0])
+
+    return {'breakpoint': float(k),
+            'ci': (float(np.percentile(boots, 2.5)),
+                   float(np.percentile(boots, 97.5))) if boots else (np.nan, np.nan),
+            'slope_before': float(m.params['trial']),
+            'slope_after': float(m.params['trial'] + m.params['seg']),
+            'n_subjects': int(len(subjects))}
+
+
+def test_plateau(df, value_col, start_trial, sesoi, subject_col='animal',
+                 trial_col='trial', alpha: float = 0.05, verbose: bool = True) -> Dict:
+    """Positive evidence that a measure is stable from ``start_trial`` onward.
+
+    ``sesoi`` is the smallest effect size of interest: the per-trial change you
+    would call meaningful. Set it from prior work or from what is behaviorally
+    meaningful, never from this dataset, or the test is circular.
+
+    Runs three complementary tests on the post-``start_trial`` data:
+
+    1. Repeated-measures ANOVA restricted to those trials. A null result here is
+       supporting but not sufficient on its own.
+    2. Two one-sided tests (TOST) on the slope of a mixed model with a random
+       intercept per subject. A significant result is positive evidence that the
+       slope lies inside +/- ``sesoi`` (Lakens, 2017).
+    3. A BIC-approximated Bayes factor comparing a trial model against an
+       intercept-only model (Wagenmakers, 2007). ``bf01`` above 3 favours
+       stability.
+
+    Also reports ``min_bound``, the narrowest equivalence bound this data would
+    support, and ``detectable``, the slope the design could detect at 80% power.
+    """
+    import statsmodels.formula.api as smf
+    from statsmodels.stats.anova import AnovaRM
+
+    d = df[[subject_col, trial_col, value_col]].dropna().copy()
+    d.columns = ['subj', 'trial', 'y']
+    late = d[d.trial >= start_trial]
+
+    try:
+        tbl = AnovaRM(late, 'y', 'subj', within=['trial']).fit().anova_table
+        anova = {'F': float(tbl.loc['trial', 'F Value']),
+                 'p': float(tbl.loc['trial', 'Pr > F']),
+                 'df': (float(tbl.loc['trial', 'Num DF']), float(tbl.loc['trial', 'Den DF']))}
+    except Exception as e:
+        anova = {'error': str(e)}
+
+    m = smf.mixedlm('y ~ trial', late, groups=late.subj).fit(reml=True)
+    b, se, dfree = m.params['trial'], m.bse['trial'], m.df_resid
+    crit = t.ppf(1 - alpha, dfree)
+    lo, hi = b - crit * se, b + crit * se
+    p_tost = max(1 - t.cdf((b + sesoi) / se, dfree), t.cdf((b - sesoi) / se, dfree))
+
+    m0 = smf.mixedlm('y ~ 1', late, groups=late.subj).fit(reml=False)
+    m1 = smf.mixedlm('y ~ trial', late, groups=late.subj).fit(reml=False)
+    n = len(late)
+    _bic = lambda mod: -2 * mod.llf + np.log(n) * mod.df_modelwc
+    bf01 = float(np.exp((_bic(m1) - _bic(m0)) / 2))
+
+    span = late.trial.max() - start_trial
+    out = {'anova': anova, 'slope': float(b), 'se': float(se),
+           'ci': (float(lo), float(hi)), 'ci_level': 1 - 2 * alpha,
+           'sesoi': float(sesoi), 'p_tost': float(p_tost),
+           'equivalent': bool(p_tost < alpha), 'bf01': bf01,
+           'min_bound': float(max(abs(lo), abs(hi))),
+           'detectable': float(2.8 * se),
+           'total_change': float(b * span),
+           'n_subjects': int(late.subj.nunique())}
+
+    if verbose:
+        a = out['anova']
+        print(f"Plateau test on {value_col}, trials {start_trial}-{int(late.trial.max())} "
+              f"(n = {out['n_subjects']})")
+        if 'F' in a:
+            print(f"  RM-ANOVA           F({a['df'][0]:.0f},{a['df'][1]:.0f}) = {a['F']:.2f}, "
+                  f"p = {a['p']:.3f}")
+        print(f"  slope              {b:+.3f} per trial, "
+              f"{out['ci_level']*100:.0f}% CI [{lo:+.3f}, {hi:+.3f}]")
+        print(f"  total change       {out['total_change']:+.1f} across the block")
+        print(f"  TOST vs +/-{sesoi:g}      p = {p_tost:.4f} "
+              f"{'EQUIVALENT' if out['equivalent'] else 'not equivalent'}")
+        print(f"  Bayes factor       BF01 = {bf01:.1f} "
+              f"{'(favours stability)' if bf01 > 3 else '(inconclusive)'}")
+        print(f"  narrowest bound supported: +/-{out['min_bound']:.2f} per trial")
+        print(f"  detectable at 80% power:   +/-{out['detectable']:.2f} per trial")
+    return out
+
+
+def compare_trajectories(df, value_col, measure_col, start_trial=None,
+                         subject_col='animal', trial_col='trial',
+                         standardize: bool = True, verbose: bool = True) -> Dict:
+    """Test whether two measures change differently across trials.
+
+    Use this when the claim is that one measure kept changing while another had
+    levelled off, e.g. shock-evoked dopamine against freezing. A measure-by-trial
+    interaction is positive evidence of divergence, so unlike a plateau test it
+    does not ask a reader to accept a null.
+
+    ``standardize`` z-scores within each measure so the two share a scale; leave
+    it on unless the measures already have common units.
+    """
+    import statsmodels.formula.api as smf
+
+    d = df[[subject_col, trial_col, measure_col, value_col]].dropna().copy()
+    d.columns = ['subj', 'trial', 'measure', 'y']
+    if start_trial is not None:
+        d = d[d.trial >= start_trial]
+    if standardize:
+        d['y'] = d.groupby('measure').y.transform(lambda v: (v - v.mean()) / v.std())
+
+    m = smf.mixedlm('y ~ measure * trial', d, groups=d.subj).fit(reml=False)
+    term = [p for p in m.params.index if ':' in p and 'trial' in p]
+    if not term:
+        raise ValueError('No interaction term fitted; check measure_col has two levels.')
+    term = term[0]
+    out = {'term': term, 'estimate': float(m.params[term]), 'se': float(m.bse[term]),
+           'z': float(m.tvalues[term]), 'p': float(m.pvalues[term]),
+           'levels': sorted(d.measure.unique().tolist()),
+           'n_subjects': int(d.subj.nunique())}
+    if verbose:
+        print(f"Trajectory divergence: {' vs '.join(map(str, out['levels']))}"
+              + (f", trials {start_trial} onward" if start_trial else ""))
+        print(f"  measure x trial    b = {out['estimate']:+.4f}, SE = {out['se']:.4f}, "
+              f"z = {out['z']:.2f}, p = {out['p']:.4f}")
+        print(f"  {'slopes differ' if out['p'] < .05 else 'no reliable difference in slopes'}")
+    return out
