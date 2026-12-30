@@ -2739,13 +2739,15 @@ def find_plateau(df, value_col, subject_col='animal', trial_col='trial',
             'n_subjects': int(len(subjects))}
 
 
-def test_plateau(df, value_col, start_trial, sesoi, subject_col='animal',
+def test_plateau(df, value_col, start_trial, sesoi=None, subject_col='animal',
                  trial_col='trial', alpha: float = 0.05, verbose: bool = True) -> Dict:
     """Positive evidence that a measure is stable from ``start_trial`` onward.
 
     ``sesoi`` is the smallest effect size of interest: the per-trial change you
     would call meaningful. Set it from prior work or from what is behaviorally
-    meaningful, never from this dataset, or the test is circular.
+    meaningful, never from this dataset, or the test is circular. Leave it as
+    ``None`` to skip the equivalence test and report the slope and its 90%
+    confidence interval only.
 
     Runs three complementary tests on the post-``start_trial`` data:
 
@@ -2780,7 +2782,11 @@ def test_plateau(df, value_col, start_trial, sesoi, subject_col='animal',
     b, se, dfree = m.params['trial'], m.bse['trial'], m.df_resid
     crit = t.ppf(1 - alpha, dfree)
     lo, hi = b - crit * se, b + crit * se
-    p_tost = max(1 - t.cdf((b + sesoi) / se, dfree), t.cdf((b - sesoi) / se, dfree))
+    if sesoi is None:
+        p_tost = None
+    else:
+        p_tost = float(max(1 - t.cdf((b + sesoi) / se, dfree),
+                           t.cdf((b - sesoi) / se, dfree)))
 
     m0 = smf.mixedlm('y ~ 1', late, groups=late.subj).fit(reml=False)
     m1 = smf.mixedlm('y ~ trial', late, groups=late.subj).fit(reml=False)
@@ -2791,8 +2797,9 @@ def test_plateau(df, value_col, start_trial, sesoi, subject_col='animal',
     span = late.trial.max() - start_trial
     out = {'anova': anova, 'slope': float(b), 'se': float(se),
            'ci': (float(lo), float(hi)), 'ci_level': 1 - 2 * alpha,
-           'sesoi': float(sesoi), 'p_tost': float(p_tost),
-           'equivalent': bool(p_tost < alpha), 'bf01': bf01,
+           'sesoi': None if sesoi is None else float(sesoi), 'p_tost': p_tost,
+           'equivalent': None if p_tost is None else bool(p_tost < alpha),
+           'bf01': bf01,
            'min_bound': float(max(abs(lo), abs(hi))),
            'detectable': float(2.8 * se),
            'total_change': float(b * span),
@@ -2808,8 +2815,9 @@ def test_plateau(df, value_col, start_trial, sesoi, subject_col='animal',
         print(f"  slope              {b:+.3f} per trial, "
               f"{out['ci_level']*100:.0f}% CI [{lo:+.3f}, {hi:+.3f}]")
         print(f"  total change       {out['total_change']:+.1f} across the block")
-        print(f"  TOST vs +/-{sesoi:g}      p = {p_tost:.4f} "
-              f"{'EQUIVALENT' if out['equivalent'] else 'not equivalent'}")
+        if p_tost is not None:
+            print(f"  TOST vs +/-{sesoi:g}      p = {p_tost:.4f} "
+                  f"{'EQUIVALENT' if out['equivalent'] else 'not equivalent'}")
         print(f"  Bayes factor       BF01 = {bf01:.1f} "
               f"{'(favours stability)' if bf01 > 3 else '(inconclusive)'}")
         print(f"  narrowest bound supported: +/-{out['min_bound']:.2f} per trial")

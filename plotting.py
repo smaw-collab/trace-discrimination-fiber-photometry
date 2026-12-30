@@ -4365,7 +4365,7 @@ PLATEAU_STYLE = dict(line_width=4.0, marker_size=13, dashes=(1.6, 0.8),
 
 
 def plot_plateau(df, value_col='freezing', cond_col='cond', subject_col='animal',
-                 trial_col='trial', start_trial=2, sesoi=2.5, focus=None,
+                 trial_col='trial', start_trial=2, sesoi=None, focus=None,
                  include=None, equivalence_panel=False, n_boot=2000,
                  colors=PLATEAU_COLORS, ylabel='Freezing (%)', ylim=(0, 105),
                  slope_unit='% per trial', figsize=None, transparent=True,
@@ -4373,9 +4373,10 @@ def plot_plateau(df, value_col='freezing', cond_col='cond', subject_col='animal'
     """Plateau figure in the lab's manuscript style.
 
     Mean +/- SEM across trials per condition, with the fitted breakpoint marked
-    and the plateau window shaded. The equivalence result for ``focus`` is
-    annotated inside that window: a slope, its 90% confidence interval and the
-    TOST verdict.
+    and the plateau window shaded. The slope for ``focus`` and its 90%
+    confidence interval are annotated inside that window. Pass ``sesoi`` (an
+    equivalence bound set a priori, not from this data) to add a TOST verdict;
+    by default none is drawn.
 
     ``include`` keeps only the conditions named, in the order given; the default
     plots them all. ``focus`` is the condition the breakpoint and the annotation
@@ -4455,9 +4456,10 @@ def plot_plateau(df, value_col='freezing', cond_col='cond', subject_col='animal'
         # and the annotation has to match.
         _m = lambda v, nd=2: f'{v:+.{nd}f}'.replace('-', '\u2212')
         note += (f"\nslope {_m(r['slope'])} {slope_unit}"
-                 f"\n90% CI [{_m(r['ci'][0])}, {_m(r['ci'][1])}]"
-                 f"\n{'equivalent' if r['equivalent'] else 'not equivalent'}"
-                 f" to zero, TOST p = {r['p_tost']:.3f}")
+                 f"\n90% CI [{_m(r['ci'][0])}, {_m(r['ci'][1])}]")
+        if r['p_tost'] is not None:
+            note += (f"\n{'equivalent' if r['equivalent'] else 'not equivalent'}"
+                     f" to zero, TOST p = {r['p_tost']:.3f}")
     ax.annotate(note, (bp['breakpoint'] + 0.22,
                        ylim[0] + 0.04 * (ylim[1] - ylim[0])),
                 fontsize=st['note_size'], color=ink, ha='left', va='bottom',
@@ -4470,10 +4472,10 @@ def plot_plateau(df, value_col='freezing', cond_col='cond', subject_col='animal'
 
     # ---- optional equivalence panel -----------------------------------------
     if equivalence_panel:
-        if shade:
+        if shade and sesoi is not None:
             bx.axvspan(-sesoi, sesoi, color=st['shade_color'],
                        alpha=st['shade_alpha'], lw=0, zorder=0)
-        for s_ in (-sesoi, sesoi):
+        for s_ in ((-sesoi, sesoi) if sesoi is not None else ()):
             bx.axvline(s_, color=ink, lw=st['spine_width'] * 0.55,
                        dashes=(2.2, 1.4), zorder=1)
         bx.axvline(0, color=ink, lw=st['spine_width'] * 0.4, alpha=0.45, zorder=1)
@@ -4484,10 +4486,11 @@ def plot_plateau(df, value_col='freezing', cond_col='cond', subject_col='animal'
                     solid_capstyle='butt', zorder=3)
             bx.plot([rr['slope']], [y], marker='o', ms=st['marker_size'],
                     color=cmap[c], mew=0, zorder=4)
-            bx.annotate('equivalent' if rr['equivalent'] else 'not equivalent',
-                        (rr['slope'], y + 0.16), fontsize=st['note_size'],
-                        ha='center', va='bottom', color=ink, zorder=4)
-        reach = max([sesoi] + [abs(v) for rr in stats_by_cond.values() for v in rr['ci']])
+            if rr['equivalent'] is not None:
+                bx.annotate('equivalent' if rr['equivalent'] else 'not equivalent',
+                            (rr['slope'], y + 0.16), fontsize=st['note_size'],
+                            ha='center', va='bottom', color=ink, zorder=4)
+        reach = max([sesoi or 0] + [abs(v) for rr in stats_by_cond.values() for v in rr['ci']])
         bx.set_xlim(-reach * 1.2, reach * 1.2)
         bx.set_yticks(range(len(conds)))
         bx.set_yticklabels([str(c) for c in conds][::-1],
@@ -4495,7 +4498,8 @@ def plot_plateau(df, value_col='freezing', cond_col='cond', subject_col='animal'
         bx.set_ylim(-0.5, len(conds) - 0.5)
         bx.set_xlabel(f'Slope, trials {start_trial}\u2013{int(d.trial.max())} '
                       f'({slope_unit})', fontsize=st['axis_label_size'] * 0.85, color=ink)
-        bx.set_title(f'90% CI vs equivalence bounds \u00b1{sesoi:g}',
+        bx.set_title(f'90% CI vs equivalence bounds \u00b1{sesoi:g}'
+                     if sesoi is not None else '90% CI of slope',
                      fontsize=st['note_size'], color=ink, pad=10)
 
     for a in ([ax, bx] if equivalence_panel else [ax]):
