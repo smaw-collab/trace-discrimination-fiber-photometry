@@ -4350,29 +4350,39 @@ HabituationPlottingMixin = ExtinctionPlottingMixin
 # Plateau figure
 # ---------------------------------------------------------------------------
 
-# Categorical hues for the plateau figure. Validated against the light surface:
-# CVD delta E 21.0 (deutan), normal-vision 22.3, both clear of the 8 / 15 floors.
-# The amber sits below 3:1 contrast on white, so the figure ships direct labels
-# rather than relying on a legend. Replace these only with a validated pair.
-PLATEAU_COLORS = ('#e8820c', '#b02a1f')
-_INK, _INK_SOFT, _GRID = '#191919', '#666666', '#d8d8d8'
+# Series hues sampled from the lab's existing trace-freezing figures, kept so
+# this panel matches the rest of the manuscript. Both are below 3:1 contrast on
+# white (#fe9a00 is 2.0:1), so the figure ships direct end-labels rather than
+# relying on colour alone to tell the series apart.
+PLATEAU_COLORS = ('#fe9a00', '#e25a29')
+
+# House style measured from those figures: thick black left/bottom spines, no
+# grid, transparent background, dashed series lines, large solid markers.
+PLATEAU_STYLE = dict(line_width=4.0, marker_size=13, dashes=(1.6, 0.8),
+                     spine_width=3.5, tick_len=7, tick_label_size=18,
+                     axis_label_size=20, note_size=15, ink='black')
 
 
 def plot_plateau(df, value_col='freezing', cond_col='cond', subject_col='animal',
                  trial_col='trial', start_trial=2, sesoi=2.5, focus=None,
                  colors=PLATEAU_COLORS, ylabel='Freezing (%)', ylim=(0, 105),
-                 slope_unit='% per trial', figsize=(11, 4.2), save_path=None):
-    """Two-panel plateau figure.
+                 slope_unit='% per trial', figsize=(16, 7), transparent=True,
+                 style=None, save_path=None):
+    """Two-panel plateau figure in the lab's manuscript style.
 
-    Left: mean +/- SEM across trials for each condition, with the fitted
-    breakpoint marked. Right: the post-breakpoint slope for each condition with
-    its 90% confidence interval, against the equivalence bounds. A condition is
-    stable when its whole interval sits inside the shaded band.
+    Left: mean +/- SEM across trials per condition, with the fitted breakpoint
+    marked. Right: the post-breakpoint slope per condition with its 90%
+    confidence interval against the equivalence bounds. A condition is stable
+    when its whole interval falls between the bounds.
 
     ``focus`` is the condition the breakpoint annotation describes; it defaults
-    to the first condition in the data.
+    to the first condition in the data. ``style`` overrides any key of
+    ``PLATEAU_STYLE``.
     """
     from stats import find_plateau, test_plateau
+
+    st = dict(PLATEAU_STYLE, **(style or {}))
+    ink = st['ink']
 
     d = df[[subject_col, cond_col, trial_col, value_col]].dropna().copy()
     d.columns = ['subj', 'cond', 'trial', 'y']
@@ -4390,65 +4400,69 @@ def plot_plateau(df, value_col='freezing', cond_col='cond', subject_col='animal'
         subject_col='animal', n_boot=400)
 
     fig, (ax, bx) = plt.subplots(1, 2, figsize=figsize,
-                                 gridspec_kw={'width_ratios': [1.75, 1]})
+                                 gridspec_kw={'width_ratios': [1.8, 1]})
 
     # ---- panel A: the curves -------------------------------------------------
-    ax.axvspan(bp['breakpoint'], d.trial.max() + 0.4, color='#f5f5f5', zorder=0)
     for c in conds:
         g = d[d['cond'] == c].groupby('trial').y.agg(['mean', 'sem'])
-        ax.errorbar(g.index, g['mean'], yerr=g['sem'], color=cmap[c], lw=2,
-                    marker='o', ms=8, mec='white', mew=2, capsize=0,
-                    ecolor=cmap[c], elinewidth=2, zorder=3)
-        ax.plot([g.index[-1] + 0.22], [g['mean'].iloc[-1]], marker='o', ms=7,
-                color=cmap[c], clip_on=False, zorder=4)
-        ax.annotate(str(c), (g.index[-1] + 0.42, g['mean'].iloc[-1]),
-                    va='center', ha='left', fontsize=11, color=_INK,
-                    annotation_clip=False, zorder=4)
-    ax.axvline(bp['breakpoint'], color=_INK_SOFT, lw=1.2, ls=(0, (4, 3)), zorder=2)
+        ax.errorbar(g.index, g['mean'], yerr=g['sem'], color=cmap[c],
+                    lw=st['line_width'], dashes=st['dashes'],
+                    marker='o', ms=st['marker_size'], mec=cmap[c], mew=0,
+                    capsize=0, ecolor=cmap[c], elinewidth=st['line_width'] * 0.6,
+                    zorder=3)
+        ax.annotate(str(c), (g.index[-1] + 0.3, g['mean'].iloc[-1]),
+                    va='center', ha='left', fontsize=st['axis_label_size'],
+                    color=ink, annotation_clip=False, zorder=4)
+    ax.axvline(bp['breakpoint'], color=ink, lw=st['spine_width'] * 0.55,
+               dashes=(2.2, 1.4), zorder=2)
     ax.annotate(f"plateau from trial {int(np.ceil(bp['breakpoint']))}\n"
                 f"breakpoint {bp['breakpoint']:.1f} "
                 f"[{bp['ci'][0]:.1f}\u2013{bp['ci'][1]:.1f}]",
-                (bp['breakpoint'] + 0.25, ylim[0] + 0.07 * (ylim[1] - ylim[0])),
-                fontsize=9, color=_INK_SOFT, ha='left', va='bottom', zorder=4)
-    ax.set_xlabel('Trial', fontsize=11, color=_INK)
-    ax.set_ylabel(ylabel, fontsize=11, color=_INK)
+                (bp['breakpoint'] + 0.22, ylim[0] + 0.04 * (ylim[1] - ylim[0])),
+                fontsize=st['note_size'], color=ink, ha='left', va='bottom', zorder=4)
+    ax.set_xlabel('Trial', fontsize=st['axis_label_size'], color=ink)
+    ax.set_ylabel(ylabel, fontsize=st['axis_label_size'], color=ink)
     ax.set_xticks(sorted(d.trial.unique()))
-    ax.set_xlim(d.trial.min() - 0.4, d.trial.max() + 1.5)
+    ax.set_xlim(d.trial.min() - 0.5, d.trial.max() + 1.4)
     ax.set_ylim(*ylim)
 
     # ---- panel B: the equivalence test --------------------------------------
-    bx.axvspan(-sesoi, sesoi, color='#eeeeee', zorder=0)
-    for s in (-sesoi, sesoi):
-        bx.axvline(s, color=_GRID, lw=1.2, ls=(0, (4, 3)), zorder=1)
-    bx.axvline(0, color=_INK_SOFT, lw=1, zorder=1)
+    for s_ in (-sesoi, sesoi):
+        bx.axvline(s_, color=ink, lw=st['spine_width'] * 0.55, dashes=(2.2, 1.4), zorder=1)
+    bx.axvline(0, color=ink, lw=st['spine_width'] * 0.4, alpha=0.45, zorder=1)
     for i, c in enumerate(conds):
         r = stats_by_cond[c]
         y = len(conds) - 1 - i
-        bx.plot(r['ci'], [y, y], color=cmap[c], lw=2, solid_capstyle='round', zorder=3)
-        bx.plot([r['slope']], [y], marker='o', ms=9, color=cmap[c],
-                mec='white', mew=2, zorder=4)
+        bx.plot(r['ci'], [y, y], color=cmap[c], lw=st['line_width'],
+                solid_capstyle='butt', zorder=3)
+        bx.plot([r['slope']], [y], marker='o', ms=st['marker_size'],
+                color=cmap[c], mew=0, zorder=4)
         bx.annotate('equivalent' if r['equivalent'] else 'not equivalent',
-                    (r['slope'], y + 0.17), fontsize=9, ha='center', va='bottom',
-                    color=_INK_SOFT, zorder=4)
+                    (r['slope'], y + 0.16), fontsize=st['note_size'], ha='center',
+                    va='bottom', color=ink, zorder=4)
     reach = max([sesoi] + [abs(v) for r in stats_by_cond.values() for v in r['ci']])
-    bx.set_xlim(-reach * 1.18, reach * 1.18)
+    bx.set_xlim(-reach * 1.2, reach * 1.2)
     bx.set_yticks(range(len(conds)))
-    bx.set_yticklabels([str(c) for c in conds][::-1], fontsize=11, color=_INK)
+    bx.set_yticklabels([str(c) for c in conds][::-1],
+                       fontsize=st['axis_label_size'], color=ink)
     bx.set_ylim(-0.5, len(conds) - 0.5)
     bx.set_xlabel(f'Slope, trials {start_trial}\u2013{int(d.trial.max())} '
-                  f'({slope_unit})', fontsize=10, color=_INK)
+                  f'({slope_unit})', fontsize=st['axis_label_size'] * 0.85, color=ink)
     bx.set_title(f'90% CI vs equivalence bounds \u00b1{sesoi:g}',
-                 fontsize=10, color=_INK_SOFT, pad=8)
+                 fontsize=st['note_size'], color=ink, pad=10)
 
     for a in (ax, bx):
         a.spines[['top', 'right']].set_visible(False)
-        a.spines[['left', 'bottom']].set_color(_GRID)
-        a.tick_params(colors=_INK_SOFT, labelsize=10)
-        for lbl in a.get_xticklabels() + a.get_yticklabels():
-            lbl.set_color(_INK)
-    ax.set_axisbelow(True)
-    ax.grid(axis='y', color=_GRID, lw=0.6, alpha=0.6)
+        for sp in ('left', 'bottom'):
+            a.spines[sp].set_color(ink)
+            a.spines[sp].set_linewidth(st['spine_width'])
+        a.tick_params(colors=ink, labelsize=st['tick_label_size'],
+                      width=st['spine_width'], length=st['tick_len'])
+        a.patch.set_alpha(0)
+    fig.patch.set_alpha(0 if transparent else 1)
     fig.tight_layout()
     if save_path:
-        fig.savefig(save_path, dpi=300, bbox_inches='tight', facecolor='white')
+        fig.savefig(save_path, dpi=300, bbox_inches='tight',
+                    transparent=transparent,
+                    facecolor='none' if transparent else 'white')
     return fig, {'breakpoint': bp, 'plateau': stats_by_cond}
