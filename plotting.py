@@ -4366,7 +4366,7 @@ PLATEAU_STYLE = dict(line_width=4.0, marker_size=13, dashes=(1.6, 0.8),
 
 def plot_plateau(df, value_col='freezing', cond_col='cond', subject_col='animal',
                  trial_col='trial', start_trial=2, sesoi=2.5, focus=None,
-                 include=None, equivalence_panel=False,
+                 include=None, equivalence_panel=False, n_boot=2000,
                  colors=PLATEAU_COLORS, ylabel='Freezing (%)', ylim=(0, 105),
                  slope_unit='% per trial', figsize=None, transparent=True,
                  shade=True, style=None, save_path=None):
@@ -4385,6 +4385,9 @@ def plot_plateau(df, value_col='freezing', cond_col='cond', subject_col='animal'
     against the equivalence bounds. It is worth the space only when several
     conditions are being compared; with one condition the annotation already
     carries the result.
+
+    ``n_boot`` is the number of subject-level bootstrap resamples behind the
+    breakpoint confidence interval.
 
     ``shade`` tints the plateau window, drawn with alpha so it composites
     correctly over a transparent background. ``style`` overrides any key of
@@ -4415,7 +4418,7 @@ def plot_plateau(df, value_col='freezing', cond_col='cond', subject_col='animal'
                                         subject_col='animal', verbose=False)
     bp = find_plateau(d[d['cond'] == focus].rename(
         columns={'subj': 'animal', 'y': value_col}), value_col,
-        subject_col='animal', n_boot=400)
+        subject_col='animal', n_boot=n_boot)
 
     if figsize is None:
         figsize = (16, 7) if equivalence_panel else (11, 7)
