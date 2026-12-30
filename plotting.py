@@ -4344,3 +4344,111 @@ class ExtinctionPlottingMixin:
 # etc.) live inside ExtinctionPlottingMixin above. analyzer.py imports a separate
 # name, so expose it as an alias to keep the public API importable.
 HabituationPlottingMixin = ExtinctionPlottingMixin
+
+
+# ---------------------------------------------------------------------------
+# Plateau figure
+# ---------------------------------------------------------------------------
+
+# Categorical hues for the plateau figure. Validated against the light surface:
+# CVD delta E 21.0 (deutan), normal-vision 22.3, both clear of the 8 / 15 floors.
+# The amber sits below 3:1 contrast on white, so the figure ships direct labels
+# rather than relying on a legend. Replace these only with a validated pair.
+PLATEAU_COLORS = ('#e8820c', '#b02a1f')
+_INK, _INK_SOFT, _GRID = '#191919', '#666666', '#d8d8d8'
+
+
+def plot_plateau(df, value_col='freezing', cond_col='cond', subject_col='animal',
+                 trial_col='trial', start_trial=2, sesoi=2.5, focus=None,
+                 colors=PLATEAU_COLORS, ylabel='Freezing (%)', ylim=(0, 105),
+                 slope_unit='% per trial', figsize=(11, 4.2), save_path=None):
+    """Two-panel plateau figure.
+
+    Left: mean +/- SEM across trials for each condition, with the fitted
+    breakpoint marked. Right: the post-breakpoint slope for each condition with
+    its 90% confidence interval, against the equivalence bounds. A condition is
+    stable when its whole interval sits inside the shaded band.
+
+    ``focus`` is the condition the breakpoint annotation describes; it defaults
+    to the first condition in the data.
+    """
+    from stats import find_plateau, test_plateau
+
+    d = df[[subject_col, cond_col, trial_col, value_col]].dropna().copy()
+    d.columns = ['subj', 'cond', 'trial', 'y']
+    conds = list(dict.fromkeys(d['cond']))
+    focus = focus or conds[0]
+    cmap = {c: colors[i % len(colors)] for i, c in enumerate(conds)}
+
+    stats_by_cond = {}
+    for c in conds:
+        sub = d[d['cond'] == c].rename(columns={'subj': 'animal', 'y': value_col})
+        stats_by_cond[c] = test_plateau(sub, value_col, start_trial, sesoi,
+                                        subject_col='animal', verbose=False)
+    bp = find_plateau(d[d['cond'] == focus].rename(
+        columns={'subj': 'animal', 'y': value_col}), value_col,
+        subject_col='animal', n_boot=400)
+
+    fig, (ax, bx) = plt.subplots(1, 2, figsize=figsize,
+                                 gridspec_kw={'width_ratios': [1.75, 1]})
+
+    # ---- panel A: the curves -------------------------------------------------
+    ax.axvspan(bp['breakpoint'], d.trial.max() + 0.4, color='#f5f5f5', zorder=0)
+    for c in conds:
+        g = d[d['cond'] == c].groupby('trial').y.agg(['mean', 'sem'])
+        ax.errorbar(g.index, g['mean'], yerr=g['sem'], color=cmap[c], lw=2,
+                    marker='o', ms=8, mec='white', mew=2, capsize=0,
+                    ecolor=cmap[c], elinewidth=2, zorder=3)
+        ax.plot([g.index[-1] + 0.22], [g['mean'].iloc[-1]], marker='o', ms=7,
+                color=cmap[c], clip_on=False, zorder=4)
+        ax.annotate(str(c), (g.index[-1] + 0.42, g['mean'].iloc[-1]),
+                    va='center', ha='left', fontsize=11, color=_INK,
+                    annotation_clip=False, zorder=4)
+    ax.axvline(bp['breakpoint'], color=_INK_SOFT, lw=1.2, ls=(0, (4, 3)), zorder=2)
+    ax.annotate(f"plateau from trial {int(np.ceil(bp['breakpoint']))}\n"
+                f"breakpoint {bp['breakpoint']:.1f} "
+                f"[{bp['ci'][0]:.1f}\u2013{bp['ci'][1]:.1f}]",
+                (bp['breakpoint'] + 0.25, ylim[0] + 0.07 * (ylim[1] - ylim[0])),
+                fontsize=9, color=_INK_SOFT, ha='left', va='bottom', zorder=4)
+    ax.set_xlabel('Trial', fontsize=11, color=_INK)
+    ax.set_ylabel(ylabel, fontsize=11, color=_INK)
+    ax.set_xticks(sorted(d.trial.unique()))
+    ax.set_xlim(d.trial.min() - 0.4, d.trial.max() + 1.5)
+    ax.set_ylim(*ylim)
+
+    # ---- panel B: the equivalence test --------------------------------------
+    bx.axvspan(-sesoi, sesoi, color='#eeeeee', zorder=0)
+    for s in (-sesoi, sesoi):
+        bx.axvline(s, color=_GRID, lw=1.2, ls=(0, (4, 3)), zorder=1)
+    bx.axvline(0, color=_INK_SOFT, lw=1, zorder=1)
+    for i, c in enumerate(conds):
+        r = stats_by_cond[c]
+        y = len(conds) - 1 - i
+        bx.plot(r['ci'], [y, y], color=cmap[c], lw=2, solid_capstyle='round', zorder=3)
+        bx.plot([r['slope']], [y], marker='o', ms=9, color=cmap[c],
+                mec='white', mew=2, zorder=4)
+        bx.annotate('equivalent' if r['equivalent'] else 'not equivalent',
+                    (r['slope'], y + 0.17), fontsize=9, ha='center', va='bottom',
+                    color=_INK_SOFT, zorder=4)
+    reach = max([sesoi] + [abs(v) for r in stats_by_cond.values() for v in r['ci']])
+    bx.set_xlim(-reach * 1.18, reach * 1.18)
+    bx.set_yticks(range(len(conds)))
+    bx.set_yticklabels([str(c) for c in conds][::-1], fontsize=11, color=_INK)
+    bx.set_ylim(-0.5, len(conds) - 0.5)
+    bx.set_xlabel(f'Slope, trials {start_trial}\u2013{int(d.trial.max())} '
+                  f'({slope_unit})', fontsize=10, color=_INK)
+    bx.set_title(f'90% CI vs equivalence bounds \u00b1{sesoi:g}',
+                 fontsize=10, color=_INK_SOFT, pad=8)
+
+    for a in (ax, bx):
+        a.spines[['top', 'right']].set_visible(False)
+        a.spines[['left', 'bottom']].set_color(_GRID)
+        a.tick_params(colors=_INK_SOFT, labelsize=10)
+        for lbl in a.get_xticklabels() + a.get_yticklabels():
+            lbl.set_color(_INK)
+    ax.set_axisbelow(True)
+    ax.grid(axis='y', color=_GRID, lw=0.6, alpha=0.6)
+    fig.tight_layout()
+    if save_path:
+        fig.savefig(save_path, dpi=300, bbox_inches='tight', facecolor='white')
+    return fig, {'breakpoint': bp, 'plateau': stats_by_cond}
