@@ -4366,21 +4366,29 @@ PLATEAU_STYLE = dict(line_width=4.0, marker_size=13, dashes=(1.6, 0.8),
 
 def plot_plateau(df, value_col='freezing', cond_col='cond', subject_col='animal',
                  trial_col='trial', start_trial=2, sesoi=2.5, focus=None,
+                 include=None, equivalence_panel=False,
                  colors=PLATEAU_COLORS, ylabel='Freezing (%)', ylim=(0, 105),
-                 slope_unit='% per trial', figsize=(16, 7), transparent=True,
+                 slope_unit='% per trial', figsize=None, transparent=True,
                  shade=True, style=None, save_path=None):
-    """Two-panel plateau figure in the lab's manuscript style.
+    """Plateau figure in the lab's manuscript style.
 
-    Left: mean +/- SEM across trials per condition, with the fitted breakpoint
-    marked. Right: the post-breakpoint slope per condition with its 90%
-    confidence interval against the equivalence bounds. A condition is stable
-    when its whole interval falls between the bounds.
+    Mean +/- SEM across trials per condition, with the fitted breakpoint marked
+    and the plateau window shaded. The equivalence result for ``focus`` is
+    annotated inside that window: a slope, its 90% confidence interval and the
+    TOST verdict.
 
-    ``focus`` is the condition the breakpoint annotation describes; it defaults
-    to the first condition in the data. ``shade`` tints the plateau window on
-    the left and the equivalence window on the right; the tint is drawn with
-    alpha so it composites correctly over a transparent background. ``style``
-    overrides any key of ``PLATEAU_STYLE``.
+    ``include`` keeps only the conditions named, in the order given; the default
+    plots them all. ``focus`` is the condition the breakpoint and the annotation
+    describe, defaulting to the first one plotted.
+
+    ``equivalence_panel`` adds a second panel plotting every condition's slope
+    against the equivalence bounds. It is worth the space only when several
+    conditions are being compared; with one condition the annotation already
+    carries the result.
+
+    ``shade`` tints the plateau window, drawn with alpha so it composites
+    correctly over a transparent background. ``style`` overrides any key of
+    ``PLATEAU_STYLE``.
     """
     from stats import find_plateau, test_plateau
 
@@ -4389,7 +4397,14 @@ def plot_plateau(df, value_col='freezing', cond_col='cond', subject_col='animal'
 
     d = df[[subject_col, cond_col, trial_col, value_col]].dropna().copy()
     d.columns = ['subj', 'cond', 'trial', 'y']
-    conds = list(dict.fromkeys(d['cond']))
+    if include is not None:
+        include = [include] if isinstance(include, str) else list(include)
+        d = d[d['cond'].isin(include)]
+        if d.empty:
+            raise ValueError(f'No rows left after include={include}.')
+        conds = [c for c in include if c in set(d['cond'])]
+    else:
+        conds = list(dict.fromkeys(d['cond']))
     focus = focus or conds[0]
     cmap = {c: colors[i % len(colors)] for i, c in enumerate(conds)}
 
@@ -4402,14 +4417,19 @@ def plot_plateau(df, value_col='freezing', cond_col='cond', subject_col='animal'
         columns={'subj': 'animal', 'y': value_col}), value_col,
         subject_col='animal', n_boot=400)
 
-    fig, (ax, bx) = plt.subplots(1, 2, figsize=figsize,
-                                 gridspec_kw={'width_ratios': [1.8, 1]})
+    if figsize is None:
+        figsize = (16, 7) if equivalence_panel else (11, 7)
+    if equivalence_panel:
+        fig, (ax, bx) = plt.subplots(1, 2, figsize=figsize,
+                                     gridspec_kw={'width_ratios': [1.8, 1]})
+    else:
+        fig, ax = plt.subplots(figsize=figsize)
+        bx = None
 
-    # ---- panel A: the curves -------------------------------------------------
+    # ---- the curves ----------------------------------------------------------
     if shade:
         ax.axvspan(bp['breakpoint'], d.trial.max() + 0.5,
-                   color=st['shade_color'], alpha=st['shade_alpha'],
-                   lw=0, zorder=0)
+                   color=st['shade_color'], alpha=st['shade_alpha'], lw=0, zorder=0)
     for c in conds:
         g = d[d['cond'] == c].groupby('trial').y.agg(['mean', 'sem'])
         ax.errorbar(g.index, g['mean'], yerr=g['sem'], color=cmap[c],
@@ -4422,46 +4442,60 @@ def plot_plateau(df, value_col='freezing', cond_col='cond', subject_col='animal'
                     color=ink, annotation_clip=False, zorder=4)
     ax.axvline(bp['breakpoint'], color=ink, lw=st['spine_width'] * 0.55,
                dashes=(2.2, 1.4), zorder=2)
-    ax.annotate(f"plateau from trial {int(np.ceil(bp['breakpoint']))}\n"
-                f"breakpoint {bp['breakpoint']:.1f} "
-                f"[{bp['ci'][0]:.1f}\u2013{bp['ci'][1]:.1f}]",
-                (bp['breakpoint'] + 0.22, ylim[0] + 0.04 * (ylim[1] - ylim[0])),
-                fontsize=st['note_size'], color=ink, ha='left', va='bottom', zorder=4)
+
+    r = stats_by_cond[focus]
+    note = (f"plateau from trial {int(np.ceil(bp['breakpoint']))}\n"
+            f"breakpoint {bp['breakpoint']:.1f} "
+            f"[{bp['ci'][0]:.1f}\u2013{bp['ci'][1]:.1f}]")
+    if not equivalence_panel:
+        # U+2212 MINUS SIGN, not a hyphen: matplotlib uses it on the tick labels
+        # and the annotation has to match.
+        _m = lambda v, nd=2: f'{v:+.{nd}f}'.replace('-', '\u2212')
+        note += (f"\nslope {_m(r['slope'])} {slope_unit}"
+                 f"\n90% CI [{_m(r['ci'][0])}, {_m(r['ci'][1])}]"
+                 f"\n{'equivalent' if r['equivalent'] else 'not equivalent'}"
+                 f" to zero, TOST p = {r['p_tost']:.3f}")
+    ax.annotate(note, (bp['breakpoint'] + 0.22,
+                       ylim[0] + 0.04 * (ylim[1] - ylim[0])),
+                fontsize=st['note_size'], color=ink, ha='left', va='bottom',
+                linespacing=1.45, zorder=4)
     ax.set_xlabel('Trial', fontsize=st['axis_label_size'], color=ink)
     ax.set_ylabel(ylabel, fontsize=st['axis_label_size'], color=ink)
     ax.set_xticks(sorted(d.trial.unique()))
     ax.set_xlim(d.trial.min() - 0.5, d.trial.max() + 1.4)
     ax.set_ylim(*ylim)
 
-    # ---- panel B: the equivalence test --------------------------------------
-    if shade:
-        bx.axvspan(-sesoi, sesoi, color=st['shade_color'],
-                   alpha=st['shade_alpha'], lw=0, zorder=0)
-    for s_ in (-sesoi, sesoi):
-        bx.axvline(s_, color=ink, lw=st['spine_width'] * 0.55, dashes=(2.2, 1.4), zorder=1)
-    bx.axvline(0, color=ink, lw=st['spine_width'] * 0.4, alpha=0.45, zorder=1)
-    for i, c in enumerate(conds):
-        r = stats_by_cond[c]
-        y = len(conds) - 1 - i
-        bx.plot(r['ci'], [y, y], color=cmap[c], lw=st['line_width'],
-                solid_capstyle='butt', zorder=3)
-        bx.plot([r['slope']], [y], marker='o', ms=st['marker_size'],
-                color=cmap[c], mew=0, zorder=4)
-        bx.annotate('equivalent' if r['equivalent'] else 'not equivalent',
-                    (r['slope'], y + 0.16), fontsize=st['note_size'], ha='center',
-                    va='bottom', color=ink, zorder=4)
-    reach = max([sesoi] + [abs(v) for r in stats_by_cond.values() for v in r['ci']])
-    bx.set_xlim(-reach * 1.2, reach * 1.2)
-    bx.set_yticks(range(len(conds)))
-    bx.set_yticklabels([str(c) for c in conds][::-1],
-                       fontsize=st['axis_label_size'], color=ink)
-    bx.set_ylim(-0.5, len(conds) - 0.5)
-    bx.set_xlabel(f'Slope, trials {start_trial}\u2013{int(d.trial.max())} '
-                  f'({slope_unit})', fontsize=st['axis_label_size'] * 0.85, color=ink)
-    bx.set_title(f'90% CI vs equivalence bounds \u00b1{sesoi:g}',
-                 fontsize=st['note_size'], color=ink, pad=10)
+    # ---- optional equivalence panel -----------------------------------------
+    if equivalence_panel:
+        if shade:
+            bx.axvspan(-sesoi, sesoi, color=st['shade_color'],
+                       alpha=st['shade_alpha'], lw=0, zorder=0)
+        for s_ in (-sesoi, sesoi):
+            bx.axvline(s_, color=ink, lw=st['spine_width'] * 0.55,
+                       dashes=(2.2, 1.4), zorder=1)
+        bx.axvline(0, color=ink, lw=st['spine_width'] * 0.4, alpha=0.45, zorder=1)
+        for i, c in enumerate(conds):
+            rr = stats_by_cond[c]
+            y = len(conds) - 1 - i
+            bx.plot(rr['ci'], [y, y], color=cmap[c], lw=st['line_width'],
+                    solid_capstyle='butt', zorder=3)
+            bx.plot([rr['slope']], [y], marker='o', ms=st['marker_size'],
+                    color=cmap[c], mew=0, zorder=4)
+            bx.annotate('equivalent' if rr['equivalent'] else 'not equivalent',
+                        (rr['slope'], y + 0.16), fontsize=st['note_size'],
+                        ha='center', va='bottom', color=ink, zorder=4)
+        reach = max([sesoi] + [abs(v) for rr in stats_by_cond.values() for v in rr['ci']])
+        bx.set_xlim(-reach * 1.2, reach * 1.2)
+        bx.set_yticks(range(len(conds)))
+        bx.set_yticklabels([str(c) for c in conds][::-1],
+                           fontsize=st['axis_label_size'], color=ink)
+        bx.set_ylim(-0.5, len(conds) - 0.5)
+        bx.set_xlabel(f'Slope, trials {start_trial}\u2013{int(d.trial.max())} '
+                      f'({slope_unit})', fontsize=st['axis_label_size'] * 0.85, color=ink)
+        bx.set_title(f'90% CI vs equivalence bounds \u00b1{sesoi:g}',
+                     fontsize=st['note_size'], color=ink, pad=10)
 
-    for a in (ax, bx):
+    for a in ([ax, bx] if equivalence_panel else [ax]):
         a.spines[['top', 'right']].set_visible(False)
         for sp in ('left', 'bottom'):
             a.spines[sp].set_color(ink)
