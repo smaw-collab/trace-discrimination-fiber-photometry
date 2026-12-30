@@ -4360,14 +4360,15 @@ PLATEAU_COLORS = ('#fe9a00', '#e25a29')
 # grid, transparent background, dashed series lines, large solid markers.
 PLATEAU_STYLE = dict(line_width=4.0, marker_size=13, dashes=(1.6, 0.8),
                      spine_width=3.5, tick_len=7, tick_label_size=18,
-                     axis_label_size=20, note_size=15, ink='black')
+                     axis_label_size=20, note_size=15, ink='black',
+                     shade_color='black', shade_alpha=0.07)
 
 
 def plot_plateau(df, value_col='freezing', cond_col='cond', subject_col='animal',
                  trial_col='trial', start_trial=2, sesoi=2.5, focus=None,
                  colors=PLATEAU_COLORS, ylabel='Freezing (%)', ylim=(0, 105),
                  slope_unit='% per trial', figsize=(16, 7), transparent=True,
-                 style=None, save_path=None):
+                 shade=True, style=None, save_path=None):
     """Two-panel plateau figure in the lab's manuscript style.
 
     Left: mean +/- SEM across trials per condition, with the fitted breakpoint
@@ -4376,8 +4377,10 @@ def plot_plateau(df, value_col='freezing', cond_col='cond', subject_col='animal'
     when its whole interval falls between the bounds.
 
     ``focus`` is the condition the breakpoint annotation describes; it defaults
-    to the first condition in the data. ``style`` overrides any key of
-    ``PLATEAU_STYLE``.
+    to the first condition in the data. ``shade`` tints the plateau window on
+    the left and the equivalence window on the right; the tint is drawn with
+    alpha so it composites correctly over a transparent background. ``style``
+    overrides any key of ``PLATEAU_STYLE``.
     """
     from stats import find_plateau, test_plateau
 
@@ -4403,6 +4406,10 @@ def plot_plateau(df, value_col='freezing', cond_col='cond', subject_col='animal'
                                  gridspec_kw={'width_ratios': [1.8, 1]})
 
     # ---- panel A: the curves -------------------------------------------------
+    if shade:
+        ax.axvspan(bp['breakpoint'], d.trial.max() + 0.5,
+                   color=st['shade_color'], alpha=st['shade_alpha'],
+                   lw=0, zorder=0)
     for c in conds:
         g = d[d['cond'] == c].groupby('trial').y.agg(['mean', 'sem'])
         ax.errorbar(g.index, g['mean'], yerr=g['sem'], color=cmap[c],
@@ -4427,6 +4434,9 @@ def plot_plateau(df, value_col='freezing', cond_col='cond', subject_col='animal'
     ax.set_ylim(*ylim)
 
     # ---- panel B: the equivalence test --------------------------------------
+    if shade:
+        bx.axvspan(-sesoi, sesoi, color=st['shade_color'],
+                   alpha=st['shade_alpha'], lw=0, zorder=0)
     for s_ in (-sesoi, sesoi):
         bx.axvline(s_, color=ink, lw=st['spine_width'] * 0.55, dashes=(2.2, 1.4), zorder=1)
     bx.axvline(0, color=ink, lw=st['spine_width'] * 0.4, alpha=0.45, zorder=1)
